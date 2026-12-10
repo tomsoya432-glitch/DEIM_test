@@ -8,10 +8,17 @@
             "program": "${workspaceFolder}/train.py",
             "args": [
                 "--preset", "gmrdetr_M3FD_hgnetv2_b0",
-                "--device", "cuda",
+                "--device", "cuda:0",
                 "--seed", "42",
-                "--use-amp"
+                "--use-amp",
+                "--output-dir", "outputs/debug",
+                "--epoches", "1"
             ],
+            "env": {
+                "CUDA_VISIBLE_DEVICES": "0",
+                "PYTHONUNBUFFERED": "1"
+            },
+            "subProcess": true,
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
             "python": "/opt/anaconda3/envs/torch2.0/bin/python",

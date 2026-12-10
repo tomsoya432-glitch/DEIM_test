@@ -6,7 +6,7 @@ from torch.nn import functional as F
 from torch.nn.utils.fusion import fuse_conv_bn_eval
 from ..decoder.utils import get_activation
 
-__all__ = ["HybridEncoder", "CrossGateFormer", "BrightnessPrior", "BrightnessGuidedFusion"]
+__all__ = ["HybridEncoder", "CrossGateFormer", "BrightnessPrior", "BrightnessGuidedFusion", "MeanFusion"]
 
 def project_channels(c_in, c_out):
     if c_in == c_out:
@@ -190,6 +190,17 @@ class BrightnessGuidedFusion(nn.Module):
         return gate * rgb + (1 - gate) * ir, gate
 
 
+class MeanFusion(nn.Module):
+    """消融用融合：仅做通道对齐后取均值，不含可学习门控或注意力。"""
+    def __init__(self, rgb_channels, ir_channels, dim):
+        super().__init__()
+        self.rgb_proj = project_channels(rgb_channels, dim)
+        self.ir_proj = project_channels(ir_channels, dim)
+
+    def forward(self, rgb, ir):
+        return 0.5 * (self.rgb_proj(rgb) + self.ir_proj(ir))
+
+
 # ----------------------------------------------------------------------
 class CrossGateFormer(nn.Module):
     def __init__(
@@ -303,13 +314,21 @@ class HybridEncoder(nn.Module):
         brightness_hidden=32,
         brightness_beta=0.6,
         prior_strength=1.0,
+        low_fusion="bgf",
+        high_fusion="cgf",
     ):
         super().__init__()
         if ir_in_channels is None:
             ir_in_channels = in_channels
         if not (len(in_channels) == len(ir_in_channels) == len(feat_strides) == 3):
             raise ValueError("RGB、IR 和 feat_strides 均须对应三个特征尺度。")
+        if low_fusion not in ("bgf", "mean"):
+            raise ValueError("low_fusion 必须为 'bgf' 或 'mean'。")
+        if high_fusion not in ("cgf", "mean"):
+            raise ValueError("high_fusion 必须为 'cgf' 或 'mean'。")
 
+        self.low_fusion = low_fusion
+        self.high_fusion = high_fusion
         self.in_channels = list(in_channels)
         self.ir_in_channels = list(ir_in_channels)
         self.feat_strides = list(feat_strides)
@@ -317,18 +336,29 @@ class HybridEncoder(nn.Module):
         self.out_channels = [hidden_dim] * 3
         self.out_strides = list(feat_strides)
 
-        self.brightness = BrightnessPrior(brightness_hidden, brightness_beta, feat_strides[0])
-        self.bgf = nn.ModuleList([
-            BrightnessGuidedFusion(
-                in_channels[i], ir_in_channels[i], hidden_dim,
-                bgf_reduction, prior_strength,
+        if low_fusion == "bgf":
+            self.brightness = BrightnessPrior(brightness_hidden, brightness_beta, feat_strides[0])
+            self.bgf = nn.ModuleList([
+                BrightnessGuidedFusion(
+                    in_channels[i], ir_in_channels[i], hidden_dim,
+                    bgf_reduction, prior_strength,
+                )
+                for i in (0, 1)
+            ])
+        else:
+            self.brightness = None
+            self.bgf = nn.ModuleList([
+                MeanFusion(in_channels[i], ir_in_channels[i], hidden_dim)
+                for i in (0, 1)
+            ])
+        self.cgformer = (
+            CrossGateFormer(
+                in_channels[2], ir_in_channels[2], hidden_dim,
+                nhead=nhead, ffn_dim=dim_feedforward,
+                dropout=dropout, temperature=pe_temperature,
             )
-            for i in (0, 1)
-        ])
-        self.cgformer = CrossGateFormer(
-            in_channels[2], ir_in_channels[2], hidden_dim,
-            nhead=nhead, ffn_dim=dim_feedforward,
-            dropout=dropout, temperature=pe_temperature,
+            if high_fusion == "cgf"
+            else MeanFusion(in_channels[2], ir_in_channels[2], hidden_dim)
         )
 
         c = hidden_dim
@@ -350,10 +380,16 @@ class HybridEncoder(nn.Module):
         self.pan_blocks = nn.ModuleList([fusion_block() for _ in range(2)])
 
     def forward(self, rgb_feats, ir_feats, x_rgb):
-        brightness = self.brightness(x_rgb)
-        brightness_s4 = F.avg_pool2d(brightness, self.feat_strides[1] // self.feat_strides[0])
-        s3, _ = self.bgf[0](rgb_feats[0], ir_feats[0], brightness)
-        s4, _ = self.bgf[1](rgb_feats[1], ir_feats[1], brightness_s4)
+        if self.brightness is None:
+            s3 = self.bgf[0](rgb_feats[0], ir_feats[0])
+            s4 = self.bgf[1](rgb_feats[1], ir_feats[1])
+        else:
+            brightness = self.brightness(x_rgb)
+            brightness_s4 = F.avg_pool2d(
+                brightness, self.feat_strides[1] // self.feat_strides[0]
+            )
+            s3, _ = self.bgf[0](rgb_feats[0], ir_feats[0], brightness)
+            s4, _ = self.bgf[1](rgb_feats[1], ir_feats[1], brightness_s4)
         s5 = self.cgformer(rgb_feats[2], ir_feats[2])
 
         # FPN：从低分辨率到高分辨率。

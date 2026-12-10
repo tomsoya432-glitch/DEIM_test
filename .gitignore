@@ -4,6 +4,8 @@ outputs/
 # 模型权重
 weights/
 
+compare/
+
 # Python
 __pycache__/
 *.py[cod]
