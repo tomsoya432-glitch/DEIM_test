@@ -1,0 +1,36 @@
+# build
+build/
+cmake-build-*/
+
+# models (large binaries)
+*.rknn
+*.onnx
+*.pt
+*.npz
+
+# datasets / outputs
+data/
+dataset/
+snapshots/
+*.mp4
+*.jpg
+*.jpeg
+*.png
+!docs/**/*.png
+
+# logs
+*.log
+logs/
+/tmp/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# editor / os
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
