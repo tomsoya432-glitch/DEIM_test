@@ -4,7 +4,8 @@ outputs/
 # 模型权重
 weights/
 
-compare/
+# 量化校准数据集
+m3fd_calib/
 
 # Python
 __pycache__/
@@ -20,3 +21,5 @@ env/
 # 日志与系统文件
 *.log
 .DS_Store
+
+*.onnx

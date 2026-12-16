@@ -23,12 +23,12 @@ class TrainingConfig:
     })
     backbone_ir_kwargs: Dict[str, Any] = field(default_factory=dict)
     backbone_pretrained: Optional[Dict[str, Any]] = field(default_factory=lambda: {
-        "path": "/scratch/jzchen/workspace/det/DEIM_test/weights/dfine_s_coco.pth",
+        "path": "/home/jay/workspace/DEIM_test/weights/dfine_s_coco.pth",
         "checkpoint_key": "model",
         "prefix": "backbone.",
     })
     encoder_decoder_pretrained: Optional[Dict[str, Any]] = field(default_factory=lambda: {
-        "path": "/scratch/jzchen/workspace/det/DEIM_test/weights/dfine_s_coco.pth",
+        "path": "/home/jay/workspace/DEIM_test/weights/dfine_s_coco.pth",
         "checkpoint_key": "model",
     })
 
