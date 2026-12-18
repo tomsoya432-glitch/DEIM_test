@@ -66,7 +66,7 @@ class MSDeformableAttention(nn.Module):
             assert len(num_points) == num_levels, ''
             num_points_list = num_points
         else:
-            num_points_list = [num_points for _ in range(num_levels)]
+            num_points_list = [num_points for _ in range(num_levels)] # [4, 4, 4]
 
         self.num_points_list = num_points_list
 
@@ -519,7 +519,7 @@ class DFINETransformer(nn.Module):
             activation, num_levels, num_points, cross_attn_method=cross_attn_method, layer_scale=layer_scale)
         self.decoder = TransformerDecoder(hidden_dim, decoder_layer, decoder_layer_wide, num_layers, nhead,
                                           reg_max, self.reg_scale, self.up, eval_idx, layer_scale, act=activation)
-      # denoising
+       # denoising
         self.num_denoising = num_denoising
         self.label_noise_ratio = label_noise_ratio
         self.box_noise_scale = box_noise_scale
@@ -654,6 +654,8 @@ class DFINETransformer(nn.Module):
         feat_flatten = torch.concat(feat_flatten, 1)
         return feat_flatten, spatial_shapes
 
+    # 空间位置先验参考框（Reference Priors）”
+    # 用来解决初代 DETR 中 Decoder 里的 Query 瞎找目标、收敛极慢的问题
     def _generate_anchors(self,
                           spatial_shapes=None,
                           grid_size=0.05,
@@ -665,6 +667,7 @@ class DFINETransformer(nn.Module):
             for s in self.feat_strides:
                 spatial_shapes.append([int(eval_h / s), int(eval_w / s)])
 
+        # 给多尺度特征图上的每一个特征点，生成了一个简单的初始位置框 [cx, cy, w, h]
         anchors = []
         for lvl, (h, w) in enumerate(spatial_shapes):
             grid_y, grid_x = torch.meshgrid(torch.arange(h), torch.arange(w), indexing='ij')
@@ -701,13 +704,15 @@ class DFINETransformer(nn.Module):
         # TODO fix type error for onnx export
         memory = valid_mask.to(memory.dtype) * memory
 
-        output_memory :torch.Tensor = self.enc_output(memory)
+        output_memory :torch.Tensor = self.enc_output(memory) # 对原始的memory施加线性变换
         enc_outputs_logits :torch.Tensor = self.enc_score_head(output_memory)
 
         enc_topk_bboxes_list, enc_topk_logits_list = [], []
         enc_topk_memory, enc_topk_logits, enc_topk_anchors = \
             self._select_topk(output_memory, enc_outputs_logits, anchors, self.num_queries)
 
+        # 生成初始预测框（网络预测的偏移量 + 初始位置）
+        # 后续会作为参考点 reference_points ，作为可变形注意力的输入
         enc_topk_bbox_unact :torch.Tensor = self.enc_bbox_head(enc_topk_memory) + enc_topk_anchors
 
         if self.training:
@@ -731,6 +736,8 @@ class DFINETransformer(nn.Module):
 
         return content, enc_topk_bbox_unact, enc_topk_bboxes_list, enc_topk_logits_list
 
+    # 输入是memory, logts
+    # 输出是topk的 memory, logits
     def _select_topk(self, memory: torch.Tensor, outputs_logits: torch.Tensor, outputs_anchors_unact: torch.Tensor, topk: int):
         if self.query_select_method == 'default':
             _, topk_ind = torch.topk(outputs_logits.max(-1).values, topk, dim=-1)
@@ -773,6 +780,8 @@ class DFINETransformer(nn.Module):
         else:
             denoising_logits, denoising_bbox_unact, attn_mask, dn_meta = None, None, None, None
 
+        # 最初的参考点是由 _get_decoder_input 这个函数输出的
+        # 会用于后续的可变形注意力
         init_ref_contents, init_ref_points_unact, enc_topk_bboxes_list, enc_topk_logits_list = \
             self._get_decoder_input(memory, spatial_shapes, denoising_logits, denoising_bbox_unact)
 
